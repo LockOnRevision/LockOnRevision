@@ -8,7 +8,6 @@ import {
   runTransaction,
   serverTimestamp,
 } from "firebase/firestore";
-import { httpsCallable } from "firebase/functions";
 import { db, functions, isFirebaseConfigured } from "../config/firebase.js";
 import { deleteForgeSubject, fetchForgeSubjects } from "./forgeService.js";
 import { calculateTotalScore } from "./userService.js";
@@ -24,11 +23,22 @@ function stripAdminFields(obj) {
   return cleaned;
 }
 
-async function verifyAdminServer() {
-  if (!functions) throw new Error("Firebase is not configured.");
-  const check = httpsCallable(functions, "verifyAdminAccess");
-  const result = await check();
-  return result.data.admin === true;
+const FUNCTIONS_REGION = "us-central1";
+const PROJECT_ID = "lockonrevision-f741c";
+
+export async function verifyAdminServer() {
+  const url = `https://${FUNCTIONS_REGION}-${PROJECT_ID}.cloudfunctions.net/verifyAdminAccessHttp`;
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(body.error || `Admin verification failed (${response.status})`);
+  }
+  const data = await response.json();
+  return data.admin === true;
 }
 
 async function requireAdmin() {

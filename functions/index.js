@@ -2,6 +2,7 @@ import { initializeApp } from "firebase-admin/app";
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
 import { GoogleGenAI } from "@google/genai";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
+import { onRequest } from "firebase-functions/v1/https";
 
 initializeApp();
 const db = getFirestore();
@@ -34,7 +35,39 @@ function createLogger(name) {
   };
 }
 
-const log = createLogger("functions");
+const allowedOrigins = [
+  "https://lockonrevision.vercel.app",
+  "https://lockonrevision.web.app",
+  process.env.ALLOWED_ORIGIN,
+].filter(Boolean);
+
+const isAllowedOrigin = (origin) => !origin || allowedOrigins.includes(origin);
+
+function setCorsHeaders(response, origin) {
+  response.setHeader("Access-Control-Allow-Origin", origin || "*");
+  response.setHeader("Vary", "Origin");
+  response.setHeader(
+    "Access-Control-Allow-Methods",
+    "GET, POST, OPTIONS",
+  );
+  response.setHeader(
+    "Access-Control-Allow-Headers",
+    "Content-Type, Authorization, X-Requested-With",
+  );
+}
+
+function handleCors(request, response) {
+  const origin = request.headers.origin || "";
+  if (!isAllowedOrigin(origin)) {
+    response.setHeader("Access-Control-Allow-Origin", "*");
+  }
+  setCorsHeaders(response, origin);
+  if (request.method === "OPTIONS") {
+    response.status(204).end();
+    return true;
+  }
+  return false;
+}
 
 function withTimeout(promise, ms = 30000) {
   let timer;
@@ -595,4 +628,14 @@ ${sourceText}`,
 export const verifyAdminAccess = onCall(async (request) => {
   await verifyAdmin(request);
   return { admin: true };
+});
+
+export const verifyAdminAccessHttp = onRequest(async (request, response) => {
+  if (handleCors(request, response)) return;
+  try {
+    await verifyAdmin({ auth: request.auth });
+    response.status(200).json({ admin: true });
+  } catch (error) {
+    response.status(error.code || 500).json({ error: error.message });
+  }
 });

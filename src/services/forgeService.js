@@ -316,6 +316,13 @@ export async function uploadForgeFiles(uid, files, onProgress) {
       uploaded.push({ id: fileDoc.id, name: file.name, content: result.content, type: file.type });
     } else {
       const uploadResult = await uploadTempFile(uid, file);
+      const arrayBuffer = await file.arrayBuffer();
+      const bytes = new Uint8Array(arrayBuffer);
+      let binary = '';
+      for (let i = 0; i < bytes.byteLength; i += 1) {
+        binary += String.fromCharCode(bytes[i]);
+      }
+      const base64 = btoa(binary);
       const fileDoc = await addDoc(collection(db, "users", uid, "files"), {
         name: file.name,
         size: file.size,
@@ -331,7 +338,7 @@ export async function uploadForgeFiles(uid, files, onProgress) {
       uploaded.push({
         id: fileDoc.id,
         name: file.name,
-        content: result.content,
+        content: base64,
         url: uploadResult.url,
         type: file.type,
         publicId: uploadResult.publicId,
@@ -370,6 +377,7 @@ export async function generateForgeStructure(uid, sourceText, sourceFileIds = []
             mimeType: f.type || "application/octet-stream",
             publicId: f.publicId,
             resourceType: f.resourceType || "raw",
+            content: f.content,
           })),
           preferredLanguage: i18n.language
         }),

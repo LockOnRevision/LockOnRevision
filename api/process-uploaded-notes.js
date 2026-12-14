@@ -184,11 +184,11 @@ export default requireAuth(async function handler(req, res) {
   }
 
   try {
-    const { url, mimeType, files: requestedFiles, preferredLanguage } = req.body;
+    const { url, mimeType, files: requestedFiles, content: requestContent, preferredLanguage } = req.body;
 
     const filesToProcess = [];
     if (url && mimeType) {
-      filesToProcess.push({ url, mimeType });
+      filesToProcess.push({ url, mimeType, content: requestContent });
     } else if (Array.isArray(requestedFiles)) {
       filesToProcess.push(...requestedFiles);
     } else {
@@ -209,18 +209,43 @@ export default requireAuth(async function handler(req, res) {
     const tempFiles = [];
 
     for (const file of filesToProcess) {
-      await validateUrl(file.url);
-      const fileName = path.basename(new URL(file.url).pathname.split('?')[0]) || `file_${Date.now()}`;
+      const fileName = path.basename(new URL(file.url || `file_${Date.now()}`).pathname.split('?')[0]) || `file_${Date.now()}`;
       const filePath = path.join('/tmp', fileName);
-      const downloadUrl = file.url;
-      log.info('Downloading file', { url: downloadUrl });
-      if (!/^https?:\/\//.test(downloadUrl) || /\}\}/.test(downloadUrl) || /%7D/.test(downloadUrl)) {
-        log.warn('Suspicious download URL detected', { url: downloadUrl });
+
+      if (file.content) {
+        log.info('Using direct content transfer', { mimeType: file.mimeType });
+        const buffer = Buffer.from(file.content, 'base64');
+        if (buffer.length > 3 * 1024 * 1024) {
+          throw new Error('File content exceeds the 3 MB server-side limit for direct transfer.');
+        }
+        fs.writeFileSync(filePath, buffer);
+        tempFiles.push(filePath);
+      } else {
+        await validateUrl(file.url);
+        const downloadUrl = file.url;
+        log.info('Downloading file', { url: downloadUrl });
+        if (!/^https?:\/\//.test(downloadUrl) || /\}\}/.test(downloadUrl) || /%7D/.test(downloadUrl)) {
+          log.warn('Suspicious download URL detected', { url: downloadUrl });
+        }
+        const response = await fetch(downloadUrl);
+        if (!response.ok) {
+          const cldError = response.headers.get('x-cld-error');
+          let bodySnippet = '';
+          try {
+            const text = await response.text();
+            bodySnippet = text.slice(0, 200);
+          } catch {}
+          log.error('Cloudinary download failed', {
+            status: response.status,
+            xCldError: cldError,
+            contentType: response.headers.get('content-type'),
+            bodySnippet,
+          });
+          throw new Error(`Failed to download file: ${response.status}`);
+        }
+        await pipeline(response.body, fs.createWriteStream(filePath));
+        tempFiles.push(filePath);
       }
-      const response = await fetch(downloadUrl);
-      if (!response.ok) throw new Error(`Failed to download file ${downloadUrl}: ${response.status}`);
-      await pipeline(response.body, fs.createWriteStream(filePath));
-      tempFiles.push(filePath);
 
       const uploadResponse = await googleAI.files.upload({
         file: filePath,
