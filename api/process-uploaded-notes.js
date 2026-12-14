@@ -154,28 +154,39 @@ async function callGeminiWithFiles(files, prompt) {
 
   log.info('Calling Gemini with files', { fileCount: files.length });
 
-  const result = await withTimeout(
-    retry(() => googleAI.models.generateContent({ model: geminiModel, contents: [createUserContent(...parts, prompt)] }), { logger: log }),
-    60000
-  );
+  let lastError;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const result = await withTimeout(
+        retry(() => googleAI.models.generateContent({ model: geminiModel, contents: [createUserContent(...parts, prompt)] }), { logger: log }),
+        60000
+      );
 
-  const text = result.text;
+      const text = result.text;
 
-  if (!text || text.trim().length === 0) {
-    throw new Error('Gemini returned empty response');
+      if (!text || text.trim().length === 0) {
+        throw new Error('Gemini returned empty response');
+      }
+
+      log.info('Gemini response received', { length: text.length });
+
+      const parsed = parseGeminiJson(text);
+      validateFileResponse(parsed);
+
+      log.info('File-based structure validated successfully', {
+        subject: parsed.subject.title,
+        unitCount: parsed.subject.units.length,
+      });
+
+      return parsed;
+    } catch (error) {
+      lastError = error;
+      log.warn('Gemini generation/parse failed, retrying', { attempt: attempt + 1, error: error.message });
+      if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
   }
 
-  log.info('Gemini response received', { length: text.length });
-
-  const parsed = parseGeminiJson(text);
-  validateFileResponse(parsed);
-
-  log.info('File-based structure validated successfully', {
-    subject: parsed.subject.title,
-    unitCount: parsed.subject.units.length,
-  });
-
-  return parsed;
+  throw lastError;
 }
 
 export default requireAuth(async function handler(req, res) {
